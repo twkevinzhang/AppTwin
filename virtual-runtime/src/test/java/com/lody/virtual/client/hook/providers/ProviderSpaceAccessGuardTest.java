@@ -168,4 +168,25 @@ public class ProviderSpaceAccessGuardTest {
         }
     }
 
+    @Test public void modernDeniedMediaQueryReturnsEmptyInsteadOfThrowing() throws Throwable {
+        Environment env = new Environment(); env.sdk = 36;
+        RecordingProvider base = new RecordingProvider();
+        final Object empty = new Object();
+        ProviderHook hook = new ProviderHook(base, env) {
+            @Override Object emptyQueryResult(Object[] args) { return empty; }
+        };
+        java.lang.reflect.Field authority = ProviderHook.class.getDeclaredField("permissionAuthority");
+        authority.setAccessible(true); authority.set(hook, "media");
+        java.lang.reflect.Method query = RecordingProvider.class.getMethod("query", Object.class);
+        assertSame(empty, hook.invoke(null, query, new Object[]{new Selected("media", "/images")}));
+        assertEquals(0, base.calls);
+        authority.set(hook, "contacts");
+        try { hook.invoke(null, query, new Object[]{null}); fail(); } catch (SecurityException expected) { }
+        authority.set(hook, "media");
+        try { hook.invoke(null, RecordingProvider.class.getMethod("query", Object.class), new Object[]{new Selected("com.android.contacts", "/")}); fail(); }
+        catch (SecurityException expected) { }
+        env.sdk = 32;
+        try { hook.invoke(null, query, new Object[]{new Selected("media", "/images")}); fail(); }
+        catch (SecurityException expected) { }
+    }
 }

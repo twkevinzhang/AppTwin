@@ -8,6 +8,23 @@ final class ProviderSpaceAccessGuard {
         this.environment = environment;
     }
 
+    /**
+     * Scoped-storage platforms answer an unauthorised MediaStore query with an empty cursor, not an
+     * exception; guests such as LINE's scanner rely on that and crash on a SecurityException.
+     */
+    boolean deniedQueryReturnsEmpty(String permissionAuthority, String method, Object[] args) {
+        if (!"query".equals(method) || MediaProviderAccessPolicy.usesLegacyWriteCapability(environment.sdk())) {
+            return false;
+        }
+        String authority = ProviderAuthorityPolicy.normalize(permissionAuthority);
+        if (authority == null || !ProviderAuthorityPolicy.contains(authority, "media")) return false;
+        if (args != null) for (Object arg : args) if (environment.isUri(arg)) {
+            String operation = ProviderAuthorityPolicy.normalize(environment.authority(arg));
+            return operation == null || "media".equals(operation);
+        }
+        return true;
+    }
+
     void enforce(String permissionAuthority, String method, Object[] args) {
         if ("asBinder".equals(method)) return;
         String authority = ProviderAuthorityPolicy.normalize(permissionAuthority);

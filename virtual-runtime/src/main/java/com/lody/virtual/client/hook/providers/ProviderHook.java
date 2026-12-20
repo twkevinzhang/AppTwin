@@ -120,6 +120,12 @@ public class ProviderHook implements InvocationHandler {
         spaceAccessGuard.enforce(permissionAuthority, method, args);
     }
 
+    Object emptyQueryResult(Object[] args) {
+        String[] projection = null;
+        if (args != null) for (Object arg : args) if (arg instanceof String[]) { projection = (String[]) arg; break; }
+        return new android.database.MatrixCursor(projection != null ? projection : new String[]{"_id"}, 0);
+    }
+
     public Bundle call(MethodBox methodBox, String method, String arg, Bundle extras) throws InvocationTargetException {
         return methodBox.call();
     }
@@ -161,7 +167,14 @@ public class ProviderHook implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object... args) throws Throwable {
-        enforceSpaceAccess(method.getName(), args);
+        try {
+            enforceSpaceAccess(method.getName(), args);
+        } catch (SecurityException denied) {
+            if (!spaceAccessGuard.deniedQueryReturnsEmpty(permissionAuthority, method.getName(), args)) {
+                throw denied;
+            }
+            return emptyQueryResult(args);
+        }
         try {
             processArgs(method, args);
         } catch (Throwable e) {
