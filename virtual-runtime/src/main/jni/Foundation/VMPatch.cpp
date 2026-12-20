@@ -6,6 +6,9 @@
 #include "VMPatch.h"
 #include "fake_dlfcn.h"
 #include <cstring>
+#include <algorithm>
+#include <mutex>
+#include <vector>
 #include <cstdint>
 #include <cstdio>
 #include <link.h>
@@ -218,17 +221,41 @@ static bool parcelHasInterface(const void *parcel, const char *descriptor) {
     }
     return false;
 }
+// ICameraService codes that open/drive hardware; read-only queries (vendor tags, listeners)
+// must pass or WebView's availability observer crashes the guest. Unresolved => block all.
+static bool cameraTransactionNeedsPermission(JNIEnv *env, uint32_t code) {
+    static std::once_flag resolved;
+    static std::vector<uint32_t> gated;
+    static bool known = false;
+    std::call_once(resolved, [env]() {
+        jmethodID resolve = env->GetStaticMethodID(nativeEngineClass.get(),
+                "onResolveCameraOpenTransactions", "()[I");
+        if (resolve == nullptr || env->ExceptionCheck()) { env->ExceptionClear(); return; }
+        auto array = static_cast<jintArray>(env->CallStaticObjectMethod(nativeEngineClass.get(), resolve));
+        if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+        if (array == nullptr) return;
+        jsize length = env->GetArrayLength(array);
+        std::vector<jint> values(length);
+        env->GetIntArrayRegion(array, 0, length, values.data());
+        env->DeleteLocalRef(array);
+        for (jint value : values) gated.push_back(static_cast<uint32_t>(value));
+        known = true;
+    });
+    if (!known) return true;
+    return std::find(gated.begin(), gated.end(), code) != gated.end();
+}
 static int guardedBpTransact(void *binder, uint32_t code, const void *data,
                              void *reply, uint32_t flags) {
     const char *permission = nullptr;
+    JNIEnv *env = Environment::ensureCurrentThreadIsAttached();
     if (parcelHasInterface(data, "android.hardware.ICameraService")) {
-        permission = "android.permission.CAMERA";
+        if (cameraTransactionNeedsPermission(env, code)) permission = "android.permission.CAMERA";
     } else if (code == 2 && (parcelHasInterface(data, "android.media.IAudioFlingerService")
             || parcelHasInterface(data, "android.media.IAudioFlinger"))) {
         // AOSP API31 IAudioFlingerService: createTrack=1, createRecord=2.
         permission = "android.permission.RECORD_AUDIO";
     }
-    if (permission && !guestPermissionGranted(Environment::ensureCurrentThreadIsAttached(), permission)) {
+    if (permission && !guestPermissionGranted(env, permission)) {
         return -13; // PERMISSION_DENIED; no sensitive transaction reaches the platform.
     }
     return originalBpTransact(binder, code, data, reply, flags);

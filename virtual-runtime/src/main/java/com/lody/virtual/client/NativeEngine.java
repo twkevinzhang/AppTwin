@@ -208,6 +208,11 @@ public class NativeEngine {
         return granted;
     }
 
+    /** Called once by the native Binder gate; null makes it block every camera service call. */
+    public static int[] onResolveCameraOpenTransactions() {
+        return com.lody.virtual.client.hook.CameraOpenTransactions.resolve();
+    }
+
     public static int onGetCallingUid(int originUid) {
         int callingPid = Binder.getCallingPid();
         if (callingPid == Process.myPid()) {
